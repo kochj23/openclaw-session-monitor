@@ -56,3 +56,4 @@ monitor-config.json
 
 # Worktrees
 .worktrees/
+docs/superpowers/

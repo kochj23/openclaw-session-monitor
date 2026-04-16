@@ -25,6 +25,8 @@ def main():
     watch_parser.add_argument("--simple", action="store_true", help="Simple output (no colors)")
     watch_parser.add_argument("--refresh-rate", type=float, default=2.0, help="Dashboard refresh rate in seconds")
     watch_parser.add_argument("--state-dir", help="Override OpenClaw state directory")
+    watch_parser.add_argument("--exclude", help="Exclude sessions matching pattern (e.g., 'dreaming')")
+    watch_parser.add_argument("--include-only", help="Include only sessions matching pattern")
 
     # Analyze command
     analyze_parser = subparsers.add_parser("analyze", help="Analyze a session")
@@ -107,11 +109,24 @@ def cmd_watch(args):
         while True:
             monitor.discover_sessions()
 
+            # Apply filters
+            filtered_sessions = monitor.sessions
+            if args.exclude:
+                filtered_sessions = {
+                    sid: sess for sid, sess in filtered_sessions.items()
+                    if args.exclude.lower() not in sess.label.lower()
+                }
+            if args.include_only:
+                filtered_sessions = {
+                    sid: sess for sid, sess in filtered_sessions.items()
+                    if args.include_only.lower() in sess.label.lower()
+                }
+
             # Clear screen and display dashboard
             dashboard.console.clear()
 
-            if monitor.sessions:
-                output = dashboard._render_rich_ui(monitor.sessions)
+            if filtered_sessions:
+                output = dashboard._render_rich_ui(filtered_sessions)
                 dashboard.console.print(output)
             else:
                 print("No active sessions found")
