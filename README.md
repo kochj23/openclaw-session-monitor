@@ -11,7 +11,8 @@ Core functionality is implemented and working:
 - ✅ Warning/critical thresholds (80%/90%)
 - ✅ Incremental file parsing for efficiency
 - 🚧 File watcher (currently polling every 1s)
-- 🚧 Historical metrics and analysis (planned)
+- ✅ Session analysis (`analyze` command with optional Markdown report)
+- 🚧 Historical metrics and trends (planned)
 
 ## Features
 
@@ -303,7 +304,7 @@ python scripts/benchmark.py
 - [x] Phase 1: Core Parser
 - [ ] Phase 2: File Watcher
 - [ ] Phase 3: Live Dashboard
-- [ ] Phase 4: Analysis Features
+- [x] Phase 4: Analysis Features (`analyze` command)
 - [ ] Phase 5: Historical Trending
 
 See [PLAN.md](PLAN.md) for detailed implementation plan.

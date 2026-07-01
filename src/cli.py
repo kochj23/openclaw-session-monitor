@@ -1,13 +1,16 @@
 """CLI entry point for session-monitor command."""
 
-import sys
-import os
 import argparse
-import time
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
-from src.monitor import SessionMonitor
+
+from src.analyzer import analyze_messages, format_report
 from src.dashboard import Dashboard
+from src.monitor import SessionMonitor
+from src.session_parser import parse_session_messages, parse_sessions_metadata
 
 
 def main():
@@ -33,6 +36,7 @@ def main():
     analyze_parser.add_argument("session_id", help="Session ID to analyze")
     analyze_parser.add_argument("--report", action="store_true", help="Generate markdown report")
     analyze_parser.add_argument("--output", help="Output directory for report")
+    analyze_parser.add_argument("--state-dir", help="Override OpenClaw state directory")
 
     # List command
     list_parser = subparsers.add_parser("list", help="List sessions")
@@ -70,10 +74,94 @@ def main():
         return cmd_watch(args)
     elif args.command == "cleanup":
         return cmd_cleanup(args)
+    elif args.command == "analyze":
+        return cmd_analyze(args)
     else:
         print(f"Command '{args.command}' not yet implemented.")
         print("See PLAN.md for implementation phases.")
         return 1
+
+
+def _resolve_state_dir(state_dir_arg):
+    """Resolve the OpenClaw state directory from arg, env, or default."""
+    if state_dir_arg:
+        return Path(state_dir_arg)
+    env_dir = os.environ.get('OPENCLAW_STATE_DIR')
+    if env_dir:
+        return Path(env_dir)
+    return Path.home() / '.openclaw-primary'
+
+
+def find_session(state_dir, session_id):
+    """Locate a session by (prefix of) its ID across all agents.
+
+    Returns a list of ``(metadata, session_file_path)`` tuples whose
+    ``sessionId`` starts with ``session_id`` (exact matches take priority).
+    """
+    state_dir = Path(state_dir)
+    agents_dir = state_dir / 'agents'
+    if not agents_dir.exists():
+        return []
+
+    exact = []
+    prefix = []
+    for agent_dir in sorted(agents_dir.iterdir()):
+        sessions_file = agent_dir / 'sessions' / 'sessions.json'
+        if not sessions_file.exists():
+            continue
+        try:
+            metadata_list = parse_sessions_metadata(sessions_file)
+        except Exception:
+            continue
+        for metadata in metadata_list:
+            sid = metadata.get('sessionId', '')
+            if sid == session_id:
+                exact.append((metadata, Path(metadata['sessionFile'])))
+            elif sid.startswith(session_id):
+                prefix.append((metadata, Path(metadata['sessionFile'])))
+
+    return exact if exact else prefix
+
+
+def cmd_analyze(args):
+    """Analyze a single session's token usage."""
+    state_dir = _resolve_state_dir(getattr(args, 'state_dir', None))
+    if not state_dir.exists():
+        print(f"Error: OpenClaw state directory not found: {state_dir}")
+        print("Set OPENCLAW_STATE_DIR environment variable or use --state-dir")
+        return 1
+
+    matches = find_session(state_dir, args.session_id)
+    if not matches:
+        print(f"Error: no session found matching '{args.session_id}'")
+        return 1
+    if len(matches) > 1:
+        print(f"Error: '{args.session_id}' matches multiple sessions:")
+        for metadata, _ in matches:
+            print(f"  {metadata['sessionId']}  ({metadata.get('label', '—')})")
+        print("Provide a longer/exact session ID.")
+        return 1
+
+    metadata, session_file = matches[0]
+    if not session_file.exists():
+        print(f"Error: session file not found: {session_file}")
+        return 1
+
+    context_limit = int(os.environ.get('OPENCLAW_CONTEXT_TOKENS', '200000'))
+    messages = parse_session_messages(session_file)
+    analysis = analyze_messages(messages)
+    report = format_report(metadata, analysis, context_limit=context_limit)
+
+    print(report)
+
+    if getattr(args, 'report', False):
+        output_dir = Path(args.output) if args.output else Path.cwd()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / f"{metadata['sessionId']}-analysis.md"
+        report_path.write_text(report)
+        print(f"\nReport written to {report_path}")
+
+    return 0
 
 
 def cmd_watch(args):
