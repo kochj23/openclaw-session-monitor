@@ -1,13 +1,16 @@
 """CLI entry point for session-monitor command."""
 
-import sys
-import os
 import argparse
-import time
+import os
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
-from src.monitor import SessionMonitor
+
 from src.dashboard import Dashboard
+from src.monitor import SessionMonitor
+from src.session_watcher import SessionWatcher
 
 
 def main():
@@ -104,38 +107,73 @@ def cmd_watch(args):
     print(f"Monitoring OpenClaw sessions at {state_dir}")
     print("Press Ctrl+C to exit\n")
 
+    # Initial render, then hand off to the change-driven watch loop.
+    monitor.discover_sessions()
+    _render_dashboard(monitor, dashboard, args)
+
     try:
-        # Simple polling loop (Task 7 file watcher would make this real-time)
-        while True:
-            monitor.discover_sessions()
-
-            # Apply filters
-            filtered_sessions = monitor.sessions
-            if args.exclude:
-                filtered_sessions = {
-                    sid: sess for sid, sess in filtered_sessions.items()
-                    if args.exclude.lower() not in sess.label.lower()
-                }
-            if args.include_only:
-                filtered_sessions = {
-                    sid: sess for sid, sess in filtered_sessions.items()
-                    if args.include_only.lower() in sess.label.lower()
-                }
-
-            # Clear screen and display dashboard
-            dashboard.console.clear()
-
-            if filtered_sessions:
-                output = dashboard._render_rich_ui(filtered_sessions)
-                dashboard.console.print(output)
-            else:
-                print("No active sessions found")
-
-            time.sleep(args.refresh_rate)
-
+        _run_watch_loop(monitor, dashboard, args, state_dir)
     except KeyboardInterrupt:
         print("\nMonitoring stopped")
         return 0
+
+    return 0
+
+
+def _apply_filters(sessions, args):
+    """Apply --exclude / --include-only label filters to a sessions dict."""
+    filtered = sessions
+    if getattr(args, "exclude", None):
+        filtered = {
+            sid: sess for sid, sess in filtered.items()
+            if args.exclude.lower() not in sess.label.lower()
+        }
+    if getattr(args, "include_only", None):
+        filtered = {
+            sid: sess for sid, sess in filtered.items()
+            if args.include_only.lower() in sess.label.lower()
+        }
+    return filtered
+
+
+def _render_dashboard(monitor, dashboard, args):
+    """Clear the screen and render the current (filtered) sessions."""
+    filtered_sessions = _apply_filters(monitor.sessions, args)
+    dashboard.console.clear()
+    if filtered_sessions:
+        dashboard.console.print(dashboard._render_rich_ui(filtered_sessions))
+    else:
+        print("No active sessions found")
+
+
+def _run_watch_loop(monitor, dashboard, args, state_dir):
+    """Drive the dashboard from filesystem events, falling back to polling.
+
+    When watchdog is available, session files are only re-parsed when they
+    actually change on disk; the loop still wakes every ``refresh_rate``
+    seconds to refresh time-based display (e.g. session age). When watchdog
+    is unavailable, this degrades to the original fixed-interval polling.
+    """
+    changed = threading.Event()
+    watcher = SessionWatcher(state_dir, on_change=lambda _path: changed.set())
+
+    if watcher.start():
+        try:
+            while True:
+                triggered = changed.wait(timeout=args.refresh_rate)
+                if triggered:
+                    # A session file changed on disk -- re-parse, then re-render.
+                    changed.clear()
+                    monitor.discover_sessions()
+                _render_dashboard(monitor, dashboard, args)
+        finally:
+            watcher.stop()
+    else:
+        # watchdog unavailable: degrade gracefully to polling.
+        while True:
+            monitor.discover_sessions()
+            _render_dashboard(monitor, dashboard, args)
+            time.sleep(args.refresh_rate)
 
 
 def cmd_cleanup(args):

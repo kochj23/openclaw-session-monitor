@@ -10,7 +10,7 @@ Core functionality is implemented and working:
 - ✅ Multi-session monitoring
 - ✅ Warning/critical thresholds (80%/90%)
 - ✅ Incremental file parsing for efficiency
-- 🚧 File watcher (currently polling every 1s)
+- ✅ File watcher (filesystem events via watchdog, with polling fallback)
 - 🚧 Historical metrics and analysis (planned)
 
 ## Features
@@ -301,7 +301,7 @@ python scripts/benchmark.py
 ## Project Status
 
 - [x] Phase 1: Core Parser
-- [ ] Phase 2: File Watcher
+- [x] Phase 2: File Watcher
 - [ ] Phase 3: Live Dashboard
 - [ ] Phase 4: Analysis Features
 - [ ] Phase 5: Historical Trending
